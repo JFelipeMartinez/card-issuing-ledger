@@ -2,8 +2,16 @@ import { Inject, Injectable } from '@nestjs/common';
 import type pg from 'pg';
 import { PG_POOL } from '../db/db.module.js';
 import { withTransaction } from '../db/pool.js';
-import { createAccount, getAccount, getCreditSnapshot, getStatement, issueCard, setCardStatus } from '../domain/accounts.js';
-import type { CardStatusBody, CreateAccountBody } from './accounts.schemas.js';
+import {
+  createAccount,
+  getAccount,
+  getCreditSnapshot,
+  getStatement,
+  issueCard,
+  recordPayment,
+  setCardStatus,
+} from '../domain/accounts.js';
+import type { CardStatusBody, CreateAccountBody, PaymentBody } from './accounts.schemas.js';
 
 @Injectable()
 export class AccountsService {
@@ -21,6 +29,10 @@ export class AccountsService {
 
   statement(accountId: string) {
     return getStatement(this.pool, accountId);
+  }
+
+  pay(accountId: string, input: PaymentBody) {
+    return withTransaction(this.pool, (client) => recordPayment(client, accountId, input.amount));
   }
 
   issueCard(accountId: string) {

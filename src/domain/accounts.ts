@@ -1,7 +1,7 @@
 import { randomBytes, randomInt } from 'node:crypto';
 import type { DbClient } from '../db/pool.js';
 import { notFound } from '../errors.js';
-import { codes, ensureLedgerAccount, getBalance } from '../ledger/ledger.js';
+import { codes, ensureLedgerAccount, getBalance, postJournalEntry, transfer } from '../ledger/ledger.js';
 import { availableCredit } from './credit.js';
 
 export interface AccountRow {
@@ -57,7 +57,6 @@ export async function getCreditSnapshot(client: Pick<DbClient, 'query'>, account
 
 export async function issueCard(client: DbClient, accountId: string) {
   await getAccount(client, accountId);
-  // Simulated card: we only keep a random token and the last four digits.
   const token = `tok_${randomBytes(16).toString('hex')}`;
   const last4 = String(randomInt(0, 10_000)).padStart(4, '0');
   const { rows } = await client.query(
@@ -75,6 +74,19 @@ export async function setCardStatus(client: DbClient, cardId: string, status: 'a
   );
   if (!rows[0]) throw notFound('Card');
   return rows[0];
+}
+
+export async function recordPayment(client: DbClient, accountId: string, amount: number) {
+  const account = await getAccount(client, accountId, true);
+  const receivableId = await ensureLedgerAccount(client, codes.receivable(account.id), 'asset', account.currency);
+  const cashId = await ensureLedgerAccount(client, codes.cash(account.currency), 'asset', account.currency);
+  const journalEntryId = await postJournalEntry(client, {
+    description: 'Cardholder payment',
+    referenceType: 'account',
+    referenceId: account.id,
+    postings: transfer(cashId, receivableId, amount),
+  });
+  return { journalEntryId, ...(await getCreditSnapshot(client, account)) };
 }
 
 export async function getStatement(client: Pick<DbClient, 'query'>, accountId: string) {

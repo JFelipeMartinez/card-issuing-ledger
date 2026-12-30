@@ -1,5 +1,6 @@
 import type { DbClient } from '../db/pool.js';
-import { conflict, notFound } from '../errors.js';
+import { conflict, notFound, unprocessable } from '../errors.js';
+import { codes, ensureLedgerAccount, postJournalEntry, transfer } from '../ledger/ledger.js';
 import { getAccount, getCreditSnapshot } from './accounts.js';
 import { decideAuthorization } from './credit.js';
 
@@ -57,6 +58,35 @@ export async function authorize(
   return rows[0]!;
 }
 
+export async function capture(client: DbClient, authorizationId: string, amount?: number) {
+  const auth = await lockAuthorization(client, authorizationId);
+  if (auth.status !== 'approved') {
+    throw conflict('invalid_state', `Cannot capture an authorization in status '${auth.status}'`);
+  }
+  const captureAmount = amount ?? auth.amount;
+  if (captureAmount > auth.amount) {
+    throw unprocessable('amount_exceeds_authorization', 'Capture amount is greater than the authorized amount');
+  }
+
+  const account = await getAccount(client, auth.account_id);
+  const receivableId = await ensureLedgerAccount(client, codes.receivable(account.id), 'asset', account.currency);
+  const payableId = await ensureLedgerAccount(client, codes.merchantPayable(account.currency), 'liability', account.currency);
+
+  const journalEntryId = await postJournalEntry(client, {
+    description: `Capture at ${auth.merchant_name}`,
+    referenceType: 'authorization',
+    referenceId: auth.id,
+    postings: transfer(receivableId, payableId, captureAmount),
+  });
+
+  const { rows } = await client.query<AuthorizationRow>(
+    `UPDATE authorizations SET status = 'captured', captured_amount = $2, updated_at = now()
+     WHERE id = $1 RETURNING *`,
+    [auth.id, captureAmount],
+  );
+  return { authorization: rows[0]!, journalEntryId };
+}
+
 export async function voidAuthorization(client: DbClient, authorizationId: string) {
   const auth = await lockAuthorization(client, authorizationId);
   if (auth.status !== 'approved') {
@@ -67,4 +97,32 @@ export async function voidAuthorization(client: DbClient, authorizationId: strin
     [auth.id],
   );
   return rows[0]!;
+}
+
+export async function refund(client: DbClient, authorizationId: string, amount: number) {
+  const auth = await lockAuthorization(client, authorizationId);
+  if (auth.status !== 'captured') {
+    throw conflict('invalid_state', `Cannot refund an authorization in status '${auth.status}'`);
+  }
+  if (auth.refunded_amount + amount > auth.captured_amount) {
+    throw unprocessable('amount_exceeds_captured', 'Total refunds would exceed the captured amount');
+  }
+
+  const account = await getAccount(client, auth.account_id);
+  const receivableId = await ensureLedgerAccount(client, codes.receivable(account.id), 'asset', account.currency);
+  const payableId = await ensureLedgerAccount(client, codes.merchantPayable(account.currency), 'liability', account.currency);
+
+  const journalEntryId = await postJournalEntry(client, {
+    description: `Refund from ${auth.merchant_name}`,
+    referenceType: 'authorization',
+    referenceId: auth.id,
+    postings: transfer(payableId, receivableId, amount),
+  });
+
+  const { rows } = await client.query<AuthorizationRow>(
+    `UPDATE authorizations SET refunded_amount = refunded_amount + $2, updated_at = now()
+     WHERE id = $1 RETURNING *`,
+    [auth.id, amount],
+  );
+  return { authorization: rows[0]!, journalEntryId };
 }
