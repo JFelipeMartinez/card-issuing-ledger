@@ -14,11 +14,11 @@ export function useTestApp() {
     const module = await Test.createTestingModule({ imports: [AppModule] }).compile();
     ctx.app = module.createNestApplication();
     ctx.pool = ctx.app.get(PG_POOL);
-    await ctx.app.listen(0);
+    await ctx.app.listen(0); // any free port
   });
 
   afterAll(async () => {
-    await ctx.app.close();
+    await ctx.app.close(); // also closes the pool
   });
 
   function http() {
@@ -35,9 +35,13 @@ export function useTestApp() {
     return { account, card };
   }
 
+  function authorizeRequest(cardToken: string, amount: number, key?: string) {
+    return post('/authorizations', { cardToken, amount, currency: 'EUR', merchantName: 'Coffee Shop' }, key);
+  }
+
   async function getAccount(id: string) {
     return (await http().get(`/accounts/${id}`)).body;
   }
 
-  return { ctx, http, post, setupCard, getAccount };
+  return { ctx, http, post, setupCard, authorizeRequest, getAccount };
 }

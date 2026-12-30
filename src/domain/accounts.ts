@@ -2,6 +2,7 @@ import { randomBytes, randomInt } from 'node:crypto';
 import type { DbClient } from '../db/pool.js';
 import { notFound } from '../errors.js';
 import { codes, ensureLedgerAccount, getBalance } from '../ledger/ledger.js';
+import { availableCredit } from './credit.js';
 
 export interface AccountRow {
   id: string;
@@ -39,15 +40,24 @@ export async function getCreditSnapshot(client: Pick<DbClient, 'query'>, account
     [codes.receivable(account.id)],
   );
   const outstandingBalance = ledgerRows[0] ? await getBalance(client, ledgerRows[0].id) : 0;
-  return {
+
+  const { rows: holdRows } = await client.query<{ holds: number }>(
+    `SELECT COALESCE(SUM(amount), 0)::bigint AS holds
+     FROM authorizations WHERE account_id = $1 AND status = 'approved'`,
+    [account.id],
+  );
+
+  const snapshot = {
     creditLimit: account.credit_limit,
     outstandingBalance,
-    availableCredit: account.credit_limit - outstandingBalance,
+    openHolds: holdRows[0]!.holds,
   };
+  return { ...snapshot, availableCredit: availableCredit(snapshot) };
 }
 
 export async function issueCard(client: DbClient, accountId: string) {
   await getAccount(client, accountId);
+  // Simulated card: we only keep a random token and the last four digits.
   const token = `tok_${randomBytes(16).toString('hex')}`;
   const last4 = String(randomInt(0, 10_000)).padStart(4, '0');
   const { rows } = await client.query(
