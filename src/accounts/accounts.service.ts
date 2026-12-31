@@ -11,6 +11,7 @@ import {
   recordPayment,
   setCardStatus,
 } from '../domain/accounts.js';
+import { withIdempotency } from '../http/idempotency.js';
 import type { CardStatusBody, CreateAccountBody, PaymentBody } from './accounts.schemas.js';
 
 @Injectable()
@@ -31,8 +32,11 @@ export class AccountsService {
     return getStatement(this.pool, accountId);
   }
 
-  pay(accountId: string, input: PaymentBody) {
-    return withTransaction(this.pool, (client) => recordPayment(client, accountId, input.amount));
+  pay(accountId: string, input: PaymentBody, key: string | undefined) {
+    return withIdempotency(this.pool, { scope: `payment:${accountId}`, key, requestBody: input }, async (client) => ({
+      statusCode: 201,
+      body: await recordPayment(client, accountId, input.amount),
+    }));
   }
 
   issueCard(accountId: string) {

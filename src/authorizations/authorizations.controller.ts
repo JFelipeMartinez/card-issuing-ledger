@@ -1,4 +1,5 @@
-import { Body, Controller, HttpCode, Param, Post } from '@nestjs/common';
+import { Body, Controller, Headers, HttpCode, Param, Post, Res } from '@nestjs/common';
+import type { Response } from 'express';
 import { type IdParams, idParams } from '../http/schemas.js';
 import { ZodPipe } from '../http/zod.pipe.js';
 import {
@@ -16,14 +17,26 @@ export class AuthorizationsController {
   constructor(private readonly authorizations: AuthorizationsService) {}
 
   @Post()
-  authorize(@Body(new ZodPipe(authorizeBody)) body: AuthorizeBody) {
-    return this.authorizations.authorize(body);
+  async authorize(
+    @Body(new ZodPipe(authorizeBody)) body: AuthorizeBody,
+    @Headers('idempotency-key') key: string | undefined,
+    @Res({ passthrough: true }) response: Response,
+  ) {
+    const result = await this.authorizations.authorize(body, key);
+    response.status(result.statusCode);
+    return result.body;
   }
 
   @Post(':id/capture')
-  @HttpCode(200)
-  capture(@Param(new ZodPipe(idParams)) { id }: IdParams, @Body(new ZodPipe(captureBody)) body: CaptureBody) {
-    return this.authorizations.capture(id, body);
+  async capture(
+    @Param(new ZodPipe(idParams)) { id }: IdParams,
+    @Body(new ZodPipe(captureBody)) body: CaptureBody,
+    @Headers('idempotency-key') key: string | undefined,
+    @Res({ passthrough: true }) response: Response,
+  ) {
+    const result = await this.authorizations.capture(id, body, key);
+    response.status(result.statusCode);
+    return result.body;
   }
 
   @Post(':id/void')
@@ -33,7 +46,14 @@ export class AuthorizationsController {
   }
 
   @Post(':id/refunds')
-  refund(@Param(new ZodPipe(idParams)) { id }: IdParams, @Body(new ZodPipe(refundBody)) body: RefundBody) {
-    return this.authorizations.refund(id, body);
+  async refund(
+    @Param(new ZodPipe(idParams)) { id }: IdParams,
+    @Body(new ZodPipe(refundBody)) body: RefundBody,
+    @Headers('idempotency-key') key: string | undefined,
+    @Res({ passthrough: true }) response: Response,
+  ) {
+    const result = await this.authorizations.refund(id, body, key);
+    response.status(result.statusCode);
+    return result.body;
   }
 }

@@ -1,4 +1,5 @@
-import { Body, Controller, Get, Param, Post } from '@nestjs/common';
+import { Body, Controller, Get, Headers, Param, Post, Res } from '@nestjs/common';
+import type { Response } from 'express';
 import { type IdParams, idParams } from '../http/schemas.js';
 import { ZodPipe } from '../http/zod.pipe.js';
 import { type CreateAccountBody, createAccountBody, type PaymentBody, paymentBody } from './accounts.schemas.js';
@@ -24,8 +25,15 @@ export class AccountsController {
   }
 
   @Post(':id/payments')
-  pay(@Param(new ZodPipe(idParams)) { id }: IdParams, @Body(new ZodPipe(paymentBody)) body: PaymentBody) {
-    return this.accounts.pay(id, body);
+  async pay(
+    @Param(new ZodPipe(idParams)) { id }: IdParams,
+    @Body(new ZodPipe(paymentBody)) body: PaymentBody,
+    @Headers('idempotency-key') key: string | undefined,
+    @Res({ passthrough: true }) response: Response,
+  ) {
+    const result = await this.accounts.pay(id, body, key);
+    response.status(result.statusCode);
+    return result.body;
   }
 
   @Post(':id/cards')
